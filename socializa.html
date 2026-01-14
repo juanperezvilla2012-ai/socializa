@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Socializa Local</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+
+<style>
+body{font-family:'Segoe UI',sans-serif;margin:0;background:#f7f9fc}
+header{background:linear-gradient(90deg,#4CAF50,#2E7D32);color:white;padding:1.2rem;text-align:center;font-size:1.8rem;font-weight:bold}
+section{margin:2rem auto;padding:2rem;background:white;max-width:1100px;border-radius:15px;box-shadow:0 6px 20px rgba(0,0,0,0.1)}
+h2{border-bottom:3px solid #4CAF50;padding-bottom:.5rem;color:#2E7D32}
+input,button{display:block;margin:.5rem 0;padding:.6rem;width:100%;max-width:350px;border-radius:8px;border:1px solid #ccc}
+button{background:#4CAF50;color:white;border:none;font-weight:bold;cursor:pointer}
+button:hover{background:#2E7D32}
+#map{height:500px;border-radius:15px;border:2px solid #4CAF50}
+.encuentro{background:#e8f5e9;padding:1rem;margin:1rem 0;border-radius:12px}
+#chatGlobal{border:2px solid #4CAF50;border-radius:12px;padding:10px;height:250px;overflow-y:auto;background:#f1f8e9}
+.chat-msg{background:#c8e6c9;padding:6px;margin:5px 0;border-radius:8px}
+.chatEvento{border:2px solid #2E7D32;border-radius:10px;padding:8px;max-height:180px;overflow-y:auto;background:#f1f8e9;margin-top:10px}
+</style>
+</head>
+
+<body>
+
+<header>Socializa Local</header>
+
+<section>
+<h2>Login</h2>
+<input id="email" placeholder="Email">
+<input id="password" type="password" placeholder="Contraseña">
+<button onclick="login()">Entrar / Registrarse</button>
+<div id="estadoLogin"></div>
+</section>
+
+<section>
+<h2>Registro / Perfil</h2>
+<input id="nombre" placeholder="Nombre">
+<input id="edad" type="number" placeholder="Edad">
+<input id="ciudad" placeholder="Ciudad">
+<input id="hobby" placeholder="Hobby">
+<button onclick="guardarPerfil()">Guardar perfil</button>
+<div id="estadoPerfil"></div>
+</section>
+
+<section>
+<h2>Mapa social</h2>
+<div id="map"></div>
+</section>
+
+<section>
+<h2>Crear evento</h2>
+<input id="lugarEvento" placeholder="Ej: Plaza del Sol Madrid">
+<input id="fechaEvento" type="datetime-local">
+<input id="maxEvento" type="number" placeholder="Máx personas">
+<button onclick="crearEvento()">Crear evento</button>
+</section>
+
+<section>
+<h2>Eventos</h2>
+<div id="listaEventos"></div>
+</section>
+
+<section>
+<h2>Chat global</h2>
+<div id="chatGlobal"></div>
+<input id="mensajeGlobal" placeholder="Escribe un mensaje y pulsa Enter">
+</section>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js";
+import { getFirestore, collection, addDoc, onSnapshot, serverTimestamp, doc, updateDoc, arrayUnion, arrayRemove, deleteDoc, query, where } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
+
+const firebaseConfig={
+ apiKey:"AIzaSyDfO2e1a1U6KCiaYZjdU_ROJCsFFUQrU0U",
+ authDomain:"socializa-6a70f.firebaseapp.com",
+ projectId:"socializa-6a70f"
+};
+
+const app=initializeApp(firebaseConfig);
+const auth=getAuth(app);
+const db=getFirestore(app);
+
+const perfilesRef=collection(db,"perfiles");
+const eventosRef=collection(db,"eventos");
+const chatGlobalRef=collection(db,"chatGlobal");
+
+let usuario=null;
+let perfil=null;
+
+const map=L.map("map").setView([40.4,-3.7],6);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png").addTo(map);
+
+const marcadoresPerfiles={};
+const marcadoresEventos={};
+
+/* LOGIN */
+window.login=async()=>{
+ try{
+  await signInWithEmailAndPassword(auth,email.value,password.value);
+ }catch{
+  await createUserWithEmailAndPassword(auth,email.value,password.value);
+ }
+};
+
+onAuthStateChanged(auth,u=>{
+ if(!u)return;
+ usuario=u;
+ estadoLogin.innerText="Sesión iniciada ✅";
+});
+
+/* PERFIL */
+window.guardarPerfil=async()=>{
+ if(!usuario)return alert("Inicia sesión");
+ const res=await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(ciudad.value)}`);
+ const geo=await res.json();
+ await addDoc(perfilesRef,{
+  uid:usuario.uid,
+  nombre:nombre.value,
+  edad:edad.value,
+  ciudad:ciudad.value,
+  hobby:hobby.value,
+  lat:geo[0].lat,
+  lng:geo[0].lon,
+  creado:serverTimestamp()
+ });
+ estadoPerfil.innerText="Perfil guardado ✅";
+};
+
+/* PERFILES EN MAPA */
+onSnapshot(perfilesRef,s=>{
+ s.forEach(d=>{
+  const p=d.data();
+  if(!marcadoresPerfiles[d.id]){
+   marcadoresPerfiles[d.id]=L.marker([p.lat,p.lng]).addTo(map)
+     .bindPopup(`<b>${p.nombre}</b><br>${p.edad} años<br>${p.hobby}`);
+  }
+ });
+});
+
+/* GEO EVENTO */
+async function geocode(txt){
+ const r=await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(txt)}`);
+ const j=await r.json();
+ return j.length?{lat:j[0].lat,lng:j[0].lon}:null;
+}
+
+/* CREAR EVENTO */
+window.crearEvento=async()=>{
+ if(!usuario)return alert("Inicia sesión");
+ const c=await geocode(lugarEvento.value);
+ if(!c)return alert("Lugar no encontrado");
+ await addDoc(eventosRef,{
+  lugar:lugarEvento.value,
+  fecha:fechaEvento.value,
+  max:maxEvento.value,
+  creador:usuario.uid,
+  asistentes:[],
+  lat:c.lat,
+  lng:c.lng,
+  creado:serverTimestamp()
+ });
+};
+
+/* EVENTOS + CHAT */
+onSnapshot(eventosRef,s=>{
+ listaEventos.innerHTML="";
+ s.forEach(d=>{
+  const e=d.data();
+  const unido=e.asistentes.includes(usuario?.uid);
+  listaEventos.innerHTML+=`
+   <div class="encuentro">
+    <b>${e.lugar}</b><br>${e.fecha}<br>
+    👥 ${e.asistentes.length}/${e.max}<br>
+    ${unido?`<button onclick="salir('${d.id}')">Salir</button>`:`<button onclick="unirse('${d.id}')">Unirse</button>`}
+    ${e.creador===usuario?.uid?`<button onclick="borrar('${d.id}')">Borrar</button>`:""}
+    ${unido?`
+     <div class="chatEvento" id="chat-${d.id}"></div>
+     <input placeholder="Mensaje" onkeydown="if(event.key==='Enter')enviar('${d.id}',this)">
+    `:""}
+   </div>`;
+  if(unido)cargarChat(d.id);
+ });
+});
+
+/* CHAT EVENTO */
+function cargarChat(id){
+ onSnapshot(collection(db,"eventos",id,"chat"),s=>{
+  const box=document.getElementById("chat-"+id);
+  if(!box)return;
+  box.innerHTML="";
+  s.forEach(m=>box.innerHTML+=`<div class="chat-msg">${m.data().texto}</div>`);
+ });
+}
+
+window.enviar=(id,i)=>{addDoc(collection(db,"eventos",id,"chat"),{texto:i.value,fecha:serverTimestamp()});i.value=""};
+window.unirse=id=>updateDoc(doc(db,"eventos",id),{asistentes:arrayUnion(usuario.uid)});
+window.salir=id=>updateDoc(doc(db,"eventos",id),{asistentes:arrayRemove(usuario.uid)});
+window.borrar=id=>deleteDoc(doc(db,"eventos",id));
+
+/* CHAT GLOBAL */
+onSnapshot(chatGlobalRef,s=>{
+ chatGlobal.innerHTML="";
+ s.forEach(m=>chatGlobal.innerHTML+=`<div class="chat-msg">${m.data().autor}: ${m.data().texto}</div>`);
+ chatGlobal.scrollTop=chatGlobal.scrollHeight;
+});
+
+mensajeGlobal.addEventListener("keydown",e=>{
+ if(e.key==="Enter"){
+  addDoc(chatGlobalRef,{autor:usuario.email,texto:mensajeGlobal.value,fecha:serverTimestamp()});
+  mensajeGlobal.value="";
+ }
+});
+
+/* EVENTOS EN MAPA */
+onSnapshot(eventosRef,s=>{
+ s.forEach(d=>{
+  const e=d.data();
+  if(!marcadoresEventos[d.id]){
+   marcadoresEventos[d.id]=L.circleMarker([e.lat,e.lng],{radius:8,color:"#2E7D32"}).addTo(map)
+     .bindPopup(`<b>${e.lugar}</b>`);
+  }
+ });
+});
+</script>
+</body>
+</html>
